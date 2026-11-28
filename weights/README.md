@@ -12,3 +12,14 @@ All runs use the same seed-42 patient split, so `splits.json` is identical (stor
 
 Load: `torch.load(path, weights_only=True)["model_state_dict"]` into `unet.model.UNet()`,
 or `python -m unet.predict <file.mat> --checkpoint weights/baseline/best.pt`.
+
+## Held-out test (35 patients, 437 slices, seed-42 split), evaluated once after model selection on val
+
+| run | val Dice | test Dice | test IoU |
+|---|---|---|---|
+| baseline | 0.613 | 0.653 | 0.557 |
+| augment | 0.686 | 0.714 | 0.610 |
+| augment_cosine | 0.672 | 0.710 | 0.611 |
+| **augment_finetune** | **0.704** | **0.738** | **0.640** |
+
+Full numbers in `test_metrics.json`.
