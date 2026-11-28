@@ -58,7 +58,9 @@ def main():
     with h5py.File(args.mat_file, "r") as f:
         has_reference = "tumorMask" in f["cjdata"]
     image, original_mask = load_mat(args.mat_file, require_mask=has_reference)
-    x, original_mask = preprocess(image, original_mask)
+    # Use the input size the checkpoint was trained with (older checkpoints: 256).
+    image_size = checkpoint.get("config", {}).get("image_size", 256)
+    x, original_mask = preprocess(image, original_mask, image_size)
     batch = x.unsqueeze(0).to(device)
     if device.type == "cuda":
         torch.cuda.synchronize(device)
@@ -85,7 +87,7 @@ def main():
     else:
         print("No tumorMask in input .mat; reference comparison skipped")
     print(
-        f"Saved 256x256 predictions to {args.output_dir}; forward + transfer: {elapsed:.3f}s (single run)"
+        f"Saved {image_size}x{image_size} predictions to {args.output_dir}; forward + transfer: {elapsed:.3f}s (single run)"
     )
 
 

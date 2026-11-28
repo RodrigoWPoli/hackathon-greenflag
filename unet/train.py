@@ -92,6 +92,12 @@ def parser():
         help="Initialize weights from a saved best.pt; start a new optimizer and epoch count",
     )
     p.add_argument("--epochs", type=int, default=config.EPOCHS)
+    p.add_argument(
+        "--image-size",
+        type=int,
+        default=config.IMAGE_SIZE,
+        help="Square input size (multiple of 16); smaller is cheaper, e.g. 128",
+    )
     p.add_argument("--batch-size", type=int, default=config.BATCH_SIZE)
     p.add_argument("--lr", type=float, default=config.LEARNING_RATE)
     p.add_argument("--seed", type=int, default=config.SEED)
@@ -137,9 +143,11 @@ def main():
         or args.workers < 0
         or args.lr <= 0
         or args.patience < 0
+        or args.image_size < 16
+        or args.image_size % 16
     ):
         p.error(
-            "Invalid epochs, batch size, threads, workers, learning rate or patience"
+            "Invalid epochs, batch size, threads, workers, learning rate, patience or image size"
         )
     args.output_dir = args.output_dir.expanduser().resolve()
     if args.output_dir.exists() and any(args.output_dir.iterdir()):
@@ -166,7 +174,7 @@ def main():
     settings = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
     settings.update(
         initialized_from_epoch=initial_epoch,
-        image_size=config.IMAGE_SIZE,
+        image_size=args.image_size,
         channels=[16, 32, 64, 128, 256],
         augmentation="flip+rotate10" if args.augment else False,
         device_used=str(device),
@@ -193,7 +201,8 @@ def main():
     generator = torch.Generator().manual_seed(args.seed)
     start = time.perf_counter()
     datasets = {
-        name: TumorDataset(records, cache=args.cache) for name, records in splits.items()
+        name: TumorDataset(records, cache=args.cache, image_size=args.image_size)
+        for name, records in splits.items()
     }
     if args.cache:
         n_cached = sum(map(len, datasets.values()))

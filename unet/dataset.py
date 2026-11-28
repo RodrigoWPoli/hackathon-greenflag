@@ -74,7 +74,7 @@ def load_mat(path: Path, require_mask: bool = True):
     return image, mask
 
 
-def preprocess(image: np.ndarray, mask=None):
+def preprocess(image: np.ndarray, mask=None, image_size: int = IMAGE_SIZE):
     """Downscale to fit 256, never enlarge; center-pad. Image/mask stay aligned."""
     image = np.asarray(image, dtype=np.float32)
     if image.ndim != 2 or not np.isfinite(image).all() or min(image.shape) == 0:
@@ -88,7 +88,7 @@ def preprocess(image: np.ndarray, mask=None):
             raise ValueError("Expected an aligned binary mask")
         y = torch.from_numpy(np.ascontiguousarray(mask, dtype=np.float32))[None, None]
     h, w = image.shape
-    scale = min(1.0, IMAGE_SIZE / max(h, w))
+    scale = min(1.0, image_size / max(h, w))
     size = (max(1, round(h * scale)), max(1, round(w * scale)))
     if size != (h, w):
         x = F.interpolate(
@@ -96,7 +96,7 @@ def preprocess(image: np.ndarray, mask=None):
         )
         if y is not None:
             y = F.interpolate(y, size=size, mode="nearest")
-    dh, dw = IMAGE_SIZE - size[0], IMAGE_SIZE - size[1]
+    dh, dw = image_size - size[0], image_size - size[1]
     padding = (dw // 2, dw - dw // 2, dh // 2, dh - dh // 2)
     x = F.pad(x, padding)[0]
     y = F.pad(y, padding)[0] if y is not None else None
@@ -107,11 +107,14 @@ class TumorDataset(Dataset):
     """With cache=True, every slice is read and preprocessed once, then served from RAM
     (~0.5 MB per slice). Preprocessing is deterministic, so the samples are identical."""
 
-    def __init__(self, records: list[Record], cache: bool = False):
+    def __init__(
+        self, records: list[Record], cache: bool = False, image_size: int = IMAGE_SIZE
+    ):
         self.records = records
+        self.image_size = image_size
         self.items = None
         if cache:
-            pairs = [preprocess(*load_mat(r.path)) for r in records]
+            pairs = [preprocess(*load_mat(r.path), image_size) for r in records]
             self.items = (
                 torch.stack([x for x, _ in pairs]),
                 torch.stack([y for _, y in pairs]),
@@ -124,4 +127,4 @@ class TumorDataset(Dataset):
         if self.items is not None:
             return self.items[0][index], self.items[1][index]
         image, mask = load_mat(self.records[index].path)
-        return preprocess(image, mask)
+        return preprocess(image, mask, self.image_size)
