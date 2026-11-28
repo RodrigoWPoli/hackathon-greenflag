@@ -1,0 +1,24 @@
+{
+  "data_root": "/home/ehg2004/Documents/2026-2/Personel[CONFIDENTIEL]/hackathon-greenflag/datasets",
+  "output_dir": "unet/runs/baseline",
+  "epochs": 50,
+  "batch_size": 8,
+  "lr": 0.0003,
+  "seed": 42,
+  "workers": 4,
+  "threads": 4,
+  "device": "auto",
+  "patience": 10,
+  "evaluate_test": false,
+  "image_size": 256,
+  "channels": [
+    16,
+    32,
+    64,
+    128,
+    256
+  ],
+  "augmentation": false,
+  "device_used": "cuda",
+  "torch_version": "2.12.0.dev20260328+rocm7.2"
+}
