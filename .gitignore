@@ -1,2 +1,17 @@
-datasets/
+# Python
+__pycache__/
+*.py[cod]
 .venv/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Data and model outputs (dataset is downloaded from figshare, not committed)
+data/
+datasets/
+models/
+*.mat
+*.zip
+*.pt
+*.pth
+*.joblib

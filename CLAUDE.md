@@ -4,7 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-The repo currently contains only `sujet.pdf` (the hackathon brief, in French, scanned with no text layer). No code, build system, or tests exist yet. Update this file with commands and architecture once they do.
+Early stage. `sujet.pdf` is the hackathon brief (in French, scanned with no text layer). `scripts/view_mat.py` previews a single `.mat` slice. The dataset goes in `datasets/` (gitignored).
+
+## Environment
+
+Python 3.12, managed with uv (`pyproject.toml` + `uv.lock`). Runtime dependencies are in `[project]`. ruff and pytest are in the `dev` group.
+
+```bash
+uv sync                                   # create/update .venv
+uv add <pkg>                              # add a dependency
+uv run python scripts/view_mat.py datasets/<dir>/2.mat --mask
+uv run ruff check . && uv run ruff format .
+uv run pytest                             # single test: uv run pytest path/to/test.py::test_name
+```
+
+Team members have different hardware (some have no GPU). Code should pick the device at runtime (e.g. CUDA if available, else CPU) and never hard-code a GPU.
 
 ## The task (from `sujet.pdf`)
 
