@@ -76,6 +76,11 @@ def parser():
         help="Preprocess every slice once and keep it in RAM (~1.6 GB); use with --workers 0",
     )
     p.add_argument(
+        "--cosine",
+        action="store_true",
+        help="Cosine learning-rate decay from --lr to 0 over --epochs",
+    )
+    p.add_argument(
         "--augment",
         action="store_true",
         help="Random horizontal flip + up to 10 degree rotation on training batches",
@@ -174,6 +179,11 @@ def main():
         flush=True,
     )
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    scheduler = (
+        torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
+        if args.cosine
+        else None
+    )
     best_dice, stale, history = -1.0, 0, []
     for epoch in range(1, args.epochs + 1):
         if device.type == "cuda":
@@ -183,6 +193,9 @@ def main():
             model, loaders["train"], device, optimizer, augment_generator
         )
         validation = run_epoch(model, loaders["val"], device)
+        lr = optimizer.param_groups[0]["lr"]
+        if scheduler is not None:
+            scheduler.step()
         if device.type == "cuda":
             torch.cuda.synchronize(device)
         row = {
@@ -190,6 +203,7 @@ def main():
             "train": training,
             "val": validation,
             "seconds": time.perf_counter() - start,
+            "lr": lr,
             "peak_cuda_memory_mib": torch.cuda.max_memory_allocated(device) / 2**20
             if device.type == "cuda"
             else None,
