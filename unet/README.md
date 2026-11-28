@@ -8,10 +8,10 @@ Entrada `[B, 1, 256, 256]`; encoder com 16 → 32 → 64 → 128 canais, gargalo
 
 ## Dados
 
-A pasta padrão é `dataset/`, na raiz do hackathon:
+A pasta padrão é `datasets/`, na raiz do hackathon:
 
 ```text
-dataset/
+datasets/
 ├── brainTumorDataPublic_1-766/*.mat
 ├── brainTumorDataPublic_767-1532/*.mat
 ├── brainTumorDataPublic_1533-2298/*.mat
@@ -55,7 +55,7 @@ Dice e IoU são calculados por imagem e depois promediados. Máscara verdadeira 
 ## Inferência
 
 ```bash
-python -m unet.predict dataset/brainTumorDataPublic_1-766/2.mat \
+python -m unet.predict datasets/brainTumorDataPublic_1-766/2.mat \
   --checkpoint unet/runs/baseline/best.pt \
   --output-dir unet/predictions
 ```
