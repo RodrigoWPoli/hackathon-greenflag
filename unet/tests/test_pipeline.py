@@ -80,3 +80,14 @@ def test_forward_backward_and_metrics():
         torch.full_like(target, -20), torch.zeros_like(target)
     )
     assert dice.item() == iou.item() == 1
+
+
+def test_flip_rotate_keeps_image_and_mask_aligned():
+    from unet.augment import flip_rotate
+
+    image = torch.zeros(4, 1, 32, 32)
+    image[:, :, 8:16, 4:12] = 1.0
+    mask = image.clone()
+    image_a, mask_a = flip_rotate(image, mask, generator=torch.Generator().manual_seed(0))
+    assert set(torch.unique(mask_a).tolist()) <= {0.0, 1.0}
+    assert ((image_a > 0.5) == (mask_a > 0.5)).float().mean() > 0.97

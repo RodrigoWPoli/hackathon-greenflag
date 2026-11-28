@@ -1,6 +1,6 @@
 # U-Net leve — segmentação de tumores
 
-Implementação independente baseada na U-Net do projeto de feridas. O código original não foi modificado. Esta versão faz **somente segmentação binária**, sem classificação e **sem data augmentation**.
+Implementação independente baseada na U-Net do projeto de feridas. O código original não foi modificado. Esta versão faz **somente segmentação binária**, sem classificação; data augmentation só com `--augment`.
 
 ## Arquitetura
 
@@ -38,7 +38,15 @@ python -m unet.train --epochs 50 --batch-size 8 --output-dir unet/runs/baseline
 
 As dependências deste componente estão em `unet/requirements.txt` (torch, numpy, h5py e Pillow). Caso falte alguma no ambiente, instale apenas o necessário; nenhum pacote é instalado automaticamente pelo código.
 
-O dispositivo padrão é CUDA quando disponível, senão CPU. Use `--device cpu`, `--batch-size`, `--workers`, `--threads`, `--lr`, `--seed`, `--patience` e `--data-root` para configurar. O batch ideal depende da memória disponível. O código não aplica transformações aleatórias às imagens.
+O dispositivo padrão é CUDA quando disponível, senão CPU. Use `--device cpu`, `--batch-size`, `--workers`, `--threads`, `--lr`, `--seed`, `--patience` e `--data-root` para configurar. O batch ideal depende da memória disponível. Sem `--augment`, o código não aplica transformações aleatórias às imagens.
+
+Opções extras (desativadas por padrão; sem elas o comportamento é idêntico):
+
+- `--augment`: flip horizontal aleatório + rotação de até ±10° em cada lote de treino, aplicados igualmente à imagem e à máscara (máscara com vizinho mais próximo). Validação e teste nunca são aumentados.
+- `--cache`: lê e pré-processa cada fatia uma única vez e a mantém na RAM (~1,6 GB, ~12 s). Use com `--workers 0`. Amostras idênticas às sem cache.
+- `--benchmark`: autoajuste dos kernels de convolução (cuDNN/MIOpen). Na GPU AMD Radeon 880M custa ~110 s na 1ª época e economiza ~2 s/época, então só compensa em treinos longos.
+
+GPU AMD (ROCm): instale um PyTorch `+rocm` e o código usa a GPU como `cuda` sem mudanças. Medido na Radeon 880M (lote 8, 256×256): ~50 s/época, limitado pela GPU; lotes 16/32, bf16 e `channels_last` foram mais lentos.
 
 O treinamento usa AdamW (lr 3e-4) e BCEWithLogitsLoss + Dice Loss, com pesos iguais. Até 50 épocas, com parada após 10 épocas sem melhora do Dice de validação (`--patience 0` desativa). Não há retomada de treino nesta versão. Escolha uma pasta de saída vazia para cada execução.
 

@@ -104,12 +104,24 @@ def preprocess(image: np.ndarray, mask=None):
 
 
 class TumorDataset(Dataset):
-    def __init__(self, records: list[Record]):
+    """With cache=True, every slice is read and preprocessed once, then served from RAM
+    (~0.5 MB per slice). Preprocessing is deterministic, so the samples are identical."""
+
+    def __init__(self, records: list[Record], cache: bool = False):
         self.records = records
+        self.items = None
+        if cache:
+            pairs = [preprocess(*load_mat(r.path)) for r in records]
+            self.items = (
+                torch.stack([x for x, _ in pairs]),
+                torch.stack([y for _, y in pairs]),
+            )
 
     def __len__(self):
         return len(self.records)
 
     def __getitem__(self, index):
+        if self.items is not None:
+            return self.items[0][index], self.items[1][index]
         image, mask = load_mat(self.records[index].path)
         return preprocess(image, mask)

@@ -11,6 +11,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from . import config
+from .augment import flip_rotate
 from .dataset import TumorDataset, discover_records, split_records
 from .metrics import segmentation_loss, segmentation_scores
 from .model import UNet
@@ -22,13 +23,16 @@ def select_device(name: str):
     return torch.device(name)
 
 
-def run_epoch(model, loader, device, optimizer=None):
+def run_epoch(model, loader, device, optimizer=None, augment_generator=None):
+    """augment_generator: a torch.Generator enables flip/rotate augmentation (training only)."""
     training = optimizer is not None
     model.train(training)
     total_loss = total_dice = total_iou = count = 0
     with torch.set_grad_enabled(training):
         for image, mask in loader:
             image, mask = image.to(device), mask.to(device)
+            if training and augment_generator is not None:
+                image, mask = flip_rotate(image, mask, generator=augment_generator)
             if training:
                 optimizer.zero_grad(set_to_none=True)
             logits = model(image)
@@ -66,6 +70,21 @@ def parser():
     p.add_argument("--workers", type=int, default=0)
     p.add_argument("--threads", type=int, default=4, help="CPU compute threads")
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    p.add_argument(
+        "--cache",
+        action="store_true",
+        help="Preprocess every slice once and keep it in RAM (~1.6 GB); use with --workers 0",
+    )
+    p.add_argument(
+        "--augment",
+        action="store_true",
+        help="Random horizontal flip + up to 10 degree rotation on training batches",
+    )
+    p.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="Let cuDNN/MIOpen autotune convolution kernels (fixed input size, so it pays off)",
+    )
     p.add_argument(
         "--patience", type=int, default=10, help="Early stopping; 0 disables it"
     )
@@ -105,7 +124,7 @@ def main():
     settings.update(
         image_size=config.IMAGE_SIZE,
         channels=[16, 32, 64, 128, 256],
-        augmentation=False,
+        augmentation="flip+rotate10" if args.augment else False,
         device_used=str(device),
         torch_version=str(torch.__version__),
     )
@@ -126,10 +145,18 @@ def main():
             f"{name}: {len(records)} images / {len({r.patient_id for r in records})} patients",
             flush=True,
         )
+    torch.backends.cudnn.benchmark = args.benchmark
     generator = torch.Generator().manual_seed(args.seed)
+    start = time.perf_counter()
+    datasets = {
+        name: TumorDataset(records, cache=args.cache) for name, records in splits.items()
+    }
+    if args.cache:
+        n_cached = sum(map(len, datasets.values()))
+        print(f"Cached {n_cached} slices in {time.perf_counter() - start:.0f}s", flush=True)
     loaders = {
         name: DataLoader(
-            TumorDataset(records),
+            datasets[name],
             batch_size=args.batch_size,
             shuffle=name == "train",
             num_workers=args.workers,
@@ -138,6 +165,9 @@ def main():
         )
         for name, records in splits.items()
     }
+    augment_generator = (
+        torch.Generator().manual_seed(args.seed + 1) if args.augment else None
+    )
     model = UNet().to(device)
     print(
         f"Device: {device}; trainable parameters: {sum(p.numel() for p in model.parameters()):,}",
@@ -149,7 +179,9 @@ def main():
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
         start = time.perf_counter()
-        training = run_epoch(model, loaders["train"], device, optimizer)
+        training = run_epoch(
+            model, loaders["train"], device, optimizer, augment_generator
+        )
         validation = run_epoch(model, loaders["val"], device)
         if device.type == "cuda":
             torch.cuda.synchronize(device)
