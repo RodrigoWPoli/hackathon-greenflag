@@ -39,25 +39,24 @@ Preview one slice:
 uv run python scripts/view_mat.py datasets/brainTumorDataPublic_1-766/2.mat
 ```
 
-Export all slices (`data/` is gitignored):
+Two exports, both gitignored:
 
-- **Training:** `data/images/*.bin` (int16 row-major bytes), `data/masks/*.bin` (uint8 0/1). Shape is almost always 512×512; **15 slices are 256×256** (`image_shape` in the CSV).
-- **Visualization:** `data/visualisation/images/` (uint8 PNG), `data/visualisation/masks/` (0/255 PNG)
-- **Metadata:** `data/slices.csv` (paths, dtypes, shape, labels, PID, border, cv fold)
+- **Views** (`visualize/`): original-resolution PNGs for inspection. `images/` is per-slice uint8; `masks/` is 0/255. These files are not the training tensors.
+- **Training** (`data/`): 256×256 full slices. `images/*.bin` is float32, already z-scored with the mean and standard deviation of the train patients (`norm_stats.json`). `masks/*.bin` is uint8 {0, 1}. `slices.csv` has the patient ID, tumor type, presence (1 if the mask has any tumor pixel), `split` (`train` or `test`), and `cv_fold` (1–5 on train patients; empty on test).
 
-Load one training slice:
+The test set is 20% of patients (seed 42). No patient is in both splits. The five CV folds cover only the train patients. No augmentation is applied.
 
 ```python
 import numpy as np
 
-img = np.fromfile("data/images/00002.bin", dtype="<i2").reshape(512, 512)
-mask = np.fromfile("data/masks/00002.bin", dtype="u1").reshape(512, 512)
+img = np.fromfile("data/images/00002.bin", dtype="<f4").reshape(256, 256)
+mask = np.fromfile("data/masks/00002.bin", dtype="uint8").reshape(256, 256)
 ```
 
 ```bash
-
-uv run python scripts/export_slices.py
-uv run python scripts/export_slices.py --limit 10   # smoke test
+uv run python scripts/export_views.py
+uv run python scripts/prepare_slices.py
+uv run python scripts/prepare_slices.py --limit 10   # smoke test; refits the split on those slices
 ```
 
 ## Repository structure

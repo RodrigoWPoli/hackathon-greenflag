@@ -13,11 +13,14 @@ LABEL_NAMES = {
     3: "pituitary tumor",
 }
 
-# Exported training tensors (raw C-order byte streams in data/images and data/masks).
-# Most slices are 512×512; 15 slices in the official set are 256×256 (see image_shape in slices.csv).
+# Source slices are int16. Most are 512×512; 15 official slices are 256×256.
 DEFAULT_SLICE_SHAPE = (512, 512)
-IMAGE_DTYPE = np.dtype("<i2")  # int16, little-endian
+IMAGE_DTYPE = np.dtype("<i2")  # int16, little-endian, as stored in the .mat files
 MASK_DTYPE = np.dtype("u1")  # uint8 {0, 1}
+
+# Prepared training tensors written by scripts/prepare_slices.py.
+PREPARED_SHAPE = (256, 256)
+PREPARED_IMAGE_DTYPE = np.dtype("<f4")  # float32, little-endian, already z-scored
 
 
 def parse_shape(shape: str) -> tuple[int, int]:
@@ -25,21 +28,51 @@ def parse_shape(shape: str) -> tuple[int, int]:
     return height, width
 
 
-def load_raw_image_bin(path: Path, shape: tuple[int, int] = DEFAULT_SLICE_SHAPE) -> np.ndarray:
+def load_raw_image_bin(
+    path: Path, shape: tuple[int, int] = DEFAULT_SLICE_SHAPE
+) -> np.ndarray:
     """Load one slice from a headerless int16 row-major byte file."""
     data = np.fromfile(path, dtype=IMAGE_DTYPE)
     return data.reshape(shape)
 
 
-def load_raw_mask_bin(path: Path, shape: tuple[int, int] = DEFAULT_SLICE_SHAPE) -> np.ndarray:
+def load_raw_mask_bin(
+    path: Path, shape: tuple[int, int] = DEFAULT_SLICE_SHAPE
+) -> np.ndarray:
     data = np.fromfile(path, dtype=MASK_DTYPE)
     return data.reshape(shape)
+
+
+def load_prepared_image(
+    path: Path, shape: tuple[int, int] = PREPARED_SHAPE
+) -> np.ndarray:
+    """Load one z-scored training slice from a headerless float32 byte file."""
+    data = np.fromfile(path, dtype=PREPARED_IMAGE_DTYPE)
+    return data.reshape(shape)
+
+
+def load_prepared_mask(
+    path: Path, shape: tuple[int, int] = PREPARED_SHAPE
+) -> np.ndarray:
+    return load_raw_mask_bin(path, shape)
+
+
+def discover_mat_files(datasets_dir: Path) -> list[tuple[int, Path]]:
+    """Return (slice_id, path) for every Cheng slice under brainTumorDataPublic_*."""
+    rows: list[tuple[int, Path]] = []
+    for folder in sorted(datasets_dir.glob("brainTumorDataPublic_*")):
+        for mat_path in folder.glob("*.mat"):
+            rows.append((int(mat_path.stem), mat_path))
+    rows.sort(key=lambda item: item[0])
+    return rows
 
 
 def load_cjdata(mat_path: Path) -> dict[str, np.ndarray | int | str]:
     with h5py.File(mat_path, "r") as f:
         if "cjdata" not in f:
-            raise ValueError(f"{mat_path}: missing 'cjdata' group (not a Cheng et al. slice?)")
+            raise ValueError(
+                f"{mat_path}: missing 'cjdata' group (not a Cheng et al. slice?)"
+            )
 
         g = f["cjdata"]
         # MATLAB v7.3 (HDF5): h5py reads 2-D fields transposed vs MATLAB; tumorBorder is (x, y) in image space.
@@ -51,7 +84,9 @@ def load_cjdata(mat_path: Path) -> dict[str, np.ndarray | int | str]:
         border = np.asarray(g["tumorBorder"][()]).reshape(-1)
 
     if image.shape != mask.shape:
-        raise ValueError(f"{mat_path}: image shape {image.shape} != mask shape {mask.shape}")
+        raise ValueError(
+            f"{mat_path}: image shape {image.shape} != mask shape {mask.shape}"
+        )
 
     return {
         "image": image,

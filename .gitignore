@@ -9,6 +9,7 @@ __pycache__/
 # Data and model outputs (dataset is downloaded from figshare, not committed)
 data/
 datasets/
+visualize/
 models/
 *.mat
 *.zip

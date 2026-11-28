@@ -1,0 +1,71 @@
+# U-Net leve — segmentação de tumores
+
+Implementação independente baseada na U-Net do projeto de feridas. O código original não foi modificado. Esta versão faz **somente segmentação binária**, sem classificação e **sem data augmentation**.
+
+## Arquitetura
+
+Entrada `[B, 1, 256, 256]`; encoder com 16 → 32 → 64 → 128 canais, gargalo de 256 canais e decoder 128 → 64 → 32 → 16. Cada bloco usa duas convoluções 3×3 com ReLU; quatro max-poolings, convoluções transpostas e conexões de atalho. A saída `[B, 1, 256, 256]` contém logits. Sigmoid e limiar 0,5 são aplicados para obter a máscara na avaliação/inferência. São **1.940.817 parâmetros treináveis**. Não há pesos pré-treinados.
+
+## Dados
+
+A pasta padrão é `dataset/`, na raiz do hackathon:
+
+```text
+dataset/
+├── brainTumorDataPublic_1-766/*.mat
+├── brainTumorDataPublic_767-1532/*.mat
+├── brainTumorDataPublic_1533-2298/*.mat
+├── brainTumorDataPublic_2299-3064/*.mat
+├── cvind.mat
+└── README 2024.txt
+```
+
+O carregador reúne as quatro subpastas e ignora `cvind.mat`, que não é uma imagem. Lê `cjdata.image`, `cjdata.tumorMask` e `cjdata.PID` via h5py (MATLAB v7.3/HDF5), transpondo imagem e máscara para a orientação de visualização usada em `scripts/view_mat.py`. As labels de tipo de tumor não entram no modelo.
+
+Na base local foram encontradas 3.064 imagens de 233 pacientes: 3.049 de 512×512 e 15 de 256×256. As maiores são reduzidas a 256×256; as de 256×256 permanecem nessa resolução. A imagem usa interpolação bilinear com antialiasing e a máscara usa vizinho mais próximo. Para outros tamanhos, preserva-se a proporção, sem ampliar, e completa-se com zeros até 256×256. A intensidade é normalizada por imagem para [0,1] antes do padding; imagens constantes viram zeros. Máscaras precisam conter somente 0/1.
+
+A divisão é aproximadamente 70%/15%/15% **por paciente**, com seed 42. Os 233 pacientes resultam em 163/35/35; as proporções por imagem podem diferir. Não se assume que os índices de `cvind.mat` garantam separação por paciente. O manifesto salvo registra cada caminho relativo e PID.
+
+## Ambiente e execução
+
+Compatível com Python 3.10 ou superior. Use o ambiente Conda existente, sem criar venv. Execute os comandos na raiz `hackathon-greenflag`:
+
+```bash
+conda activate unet
+python -m unet.train --help
+python -m unet.train --epochs 50 --batch-size 8 --output-dir unet/runs/baseline
+```
+
+As dependências deste componente estão em `unet/requirements.txt` (torch, numpy, h5py e Pillow). Caso falte alguma no ambiente, instale apenas o necessário; nenhum pacote é instalado automaticamente pelo código.
+
+O dispositivo padrão é CUDA quando disponível, senão CPU. Use `--device cpu`, `--batch-size`, `--workers`, `--threads`, `--lr`, `--seed`, `--patience` e `--data-root` para configurar. O batch ideal depende da memória disponível. O código não aplica transformações aleatórias às imagens.
+
+O treinamento usa AdamW (lr 3e-4) e BCEWithLogitsLoss + Dice Loss, com pesos iguais. Até 50 épocas, com parada após 10 épocas sem melhora do Dice de validação (`--patience 0` desativa). Não há retomada de treino nesta versão. Escolha uma pasta de saída vazia para cada execução.
+
+Arquivos gerados:
+
+- `config.json`: parâmetros e ambiente usado.
+- `splits.json`: partições por paciente, reproduzíveis pela seed e pela mesma base.
+- `history.json`: loss, Dice, IoU, segundos por época e pico de memória CUDA, quando disponível.
+- `best.pt`: pesos da época com melhor Dice de validação e configuração.
+- `test_metrics.json`: somente se executar com `--evaluate-test`, que avalia o melhor checkpoint ao final.
+
+Dice e IoU são calculados por imagem e depois promediados. Máscara verdadeira e previsão ambas vazias recebem nota 1. A loss de Dice usa probabilidades; as métricas usam limiar 0,5. Use validação para tomar decisões e reserve o teste para a avaliação final. A seed fixa as divisões e os geradores, mas resultados numéricos podem variar entre dispositivos.
+
+## Inferência
+
+```bash
+python -m unet.predict dataset/brainTumorDataPublic_1-766/2.mat \
+  --checkpoint unet/runs/baseline/best.pt \
+  --output-dir unet/predictions
+```
+
+O leitor de inferência usa somente `cjdata.image`, sem depender da máscara ou do PID. Salva imagem preparada, máscara binária e sobreposição em PNG, além das probabilidades em `.npy`. Todas as saídas são na resolução preparada de **256×256**, não na resolução original. O tempo informado é de uma execução de forward e transferência do resultado, sem aquecimento; não é um benchmark de latência.
+
+## Verificação
+
+```bash
+python -m pytest unet/tests -q
+```
+
+Os testes cobrem orientação MATLAB, correspondência entre imagem e máscara, redução, padding, exclusão de metadados, ausência de vazamento por paciente, métricas e forward/backward com atualização de pesos. Antes de um treino longo, visualize imagens/máscaras e verifique o aprendizado em um pequeno subconjunto. Os diretórios de resultados são ignorados pelo Git.
