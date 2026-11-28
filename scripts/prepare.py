@@ -44,7 +44,8 @@ def main() -> None:
     if df["cv_fold"].isna().any():
         raise SystemExit("missing cv_fold values: datasets/cvind.mat was not found at export time")
 
-    pids = df["PID"].astype(str).to_numpy()
+    # fixed-width unicode, not object dtype: np.load(allow_pickle=False) rejects object arrays
+    pids = df["PID"].astype(str).to_numpy(dtype=str)
     labels = df["label"].to_numpy(np.int64)
     folds = df["cv_fold"].to_numpy(np.int64)
     check_no_leakage(pids, folds, labels)
