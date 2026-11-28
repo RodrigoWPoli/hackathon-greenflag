@@ -4,13 +4,37 @@ import argparse
 from pathlib import Path
 import time
 
+import h5py
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 import torch
 
 from .dataset import load_mat, preprocess
 from .model import UNet
 from .train import select_device
+
+
+def make_overlay(gray, mask, color):
+    overlay = np.repeat(gray[..., None], 3, axis=2)
+    overlay[mask] = (0.6 * overlay[mask] + 0.4 * np.array(color)).astype(np.uint8)
+    return overlay
+
+
+def save_comparison(gray, original_mask, prediction_overlay, path):
+    original_overlay = make_overlay(gray, original_mask, [0, 255, 0])
+    panels = [
+        ("Imagem", np.repeat(gray[..., None], 3, axis=2)),
+        ("Mascara original (verde)", original_overlay),
+        ("Predicao (vermelho)", prediction_overlay),
+    ]
+    height, width = gray.shape
+    header = 30
+    comparison = Image.new("RGB", (3 * width, height + header), "white")
+    draw = ImageDraw.Draw(comparison)
+    for i, (title, array) in enumerate(panels):
+        comparison.paste(Image.fromarray(array), (i * width, header))
+        draw.text((i * width + 8, 8), title, fill="black")
+    comparison.save(path)
 
 
 def main():
@@ -30,8 +54,11 @@ def main():
     checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
-    image, _ = load_mat(args.mat_file, require_mask=False)
-    x, _ = preprocess(image)
+    # Reference annotations are used only for visualization, never as model inputs.
+    with h5py.File(args.mat_file, "r") as f:
+        has_reference = "tumorMask" in f["cjdata"]
+    image, original_mask = load_mat(args.mat_file, require_mask=has_reference)
+    x, original_mask = preprocess(image, original_mask)
     batch = x.unsqueeze(0).to(device)
     if device.type == "cuda":
         torch.cuda.synchronize(device)
@@ -41,8 +68,7 @@ def main():
     elapsed = time.perf_counter() - start
     mask = probability >= args.threshold
     gray = (x[0].numpy() * 255).round().astype(np.uint8)
-    overlay = np.repeat(gray[..., None], 3, axis=2)
-    overlay[mask] = (0.6 * overlay[mask] + 0.4 * np.array([255, 0, 0])).astype(np.uint8)
+    overlay = make_overlay(gray, mask, [255, 0, 0])
     args.output_dir.mkdir(parents=True, exist_ok=True)
     stem = args.mat_file.stem
     for suffix, array in [
@@ -52,6 +78,12 @@ def main():
     ]:
         Image.fromarray(array).save(args.output_dir / f"{stem}_{suffix}.png")
     np.save(args.output_dir / f"{stem}_probabilities.npy", probability)
+    if original_mask is not None:
+        comparison_path = args.output_dir / f"{stem}_comparison.png"
+        save_comparison(gray, original_mask[0].numpy() > 0.5, overlay, comparison_path)
+        print(f"Saved original/predicted mask comparison to {comparison_path}")
+    else:
+        print("No tumorMask in input .mat; reference comparison skipped")
     print(
         f"Saved 256x256 predictions to {args.output_dir}; forward + transfer: {elapsed:.3f}s (single run)"
     )
