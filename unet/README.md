@@ -4,7 +4,7 @@ Implementação independente baseada na U-Net do projeto de feridas. O código o
 
 ## Arquitetura
 
-Entrada `[B, 1, 256, 256]`; encoder com 16 → 32 → 64 → 128 canais, gargalo de 256 canais e decoder 128 → 64 → 32 → 16. Cada bloco usa duas convoluções 3×3 com ReLU; quatro max-poolings, convoluções transpostas e conexões de atalho. A saída `[B, 1, 256, 256]` contém logits. Sigmoid e limiar 0,5 são aplicados para obter a máscara na avaliação/inferência. São **1.940.817 parâmetros treináveis**. Não há pesos pré-treinados.
+Entrada `[B, 1, 256, 256]`; encoder com 16 → 32 → 64 → 128 canais, gargalo de 256 canais e decoder 128 → 64 → 32 → 16. Cada bloco usa duas convoluções 3×3 com ReLU; quatro max-poolings, convoluções transpostas e conexões de atalho. A saída `[B, 1, 256, 256]` contém logits. Sigmoid e limiar 0,5 são aplicados para obter a máscara na avaliação/inferência. São **1.940.817 parâmetros treináveis**. Por padrão, os pesos são inicializados do zero. É possível carregar um checkpoint da mesma arquitetura para iniciar outro treinamento.
 
 ## Dados
 
@@ -48,7 +48,22 @@ Opções extras (desativadas por padrão; sem elas o comportamento é idêntico)
 
 GPU AMD (ROCm): instale um PyTorch `+rocm` e o código usa a GPU como `cuda` sem mudanças. Medido na Radeon 880M (lote 8, 256×256): ~50 s/época, limitado pela GPU; lotes 16/32, bf16 e `channels_last` foram mais lentos.
 
-O treinamento usa AdamW (lr 3e-4) e BCEWithLogitsLoss + Dice Loss, com pesos iguais. Até 50 épocas, com parada após 10 épocas sem melhora do Dice de validação (`--patience 0` desativa). Não há retomada de treino nesta versão. Escolha uma pasta de saída vazia para cada execução.
+O treinamento usa AdamW (lr 3e-4) e BCEWithLogitsLoss + Dice Loss, com pesos iguais. Até 50 épocas, com parada após 10 épocas sem melhora do Dice de validação (`--patience 0` desativa). Escolha uma pasta de saída vazia para cada execução.
+
+### Novo treinamento a partir do melhor modelo
+
+```bash
+python -m unet.train \
+  --init-checkpoint unet/runs/baseline/best.pt \
+  --output-dir unet/runs/continuacao1 \
+  --epochs 50 --batch-size 8 --seed 42
+```
+
+`--init-checkpoint` carrega somente os pesos, com verificação estrita da arquitetura. O otimizador AdamW, histórico, contador de épocas e parada antecipada começam novamente. `--epochs 50` representa até 50 novas épocas. Use `--lr` para definir a taxa de aprendizado deste novo treinamento. Sem essa opção, o treinamento começa do zero.
+
+Mantenha a mesma base e a mesma `--seed` do treinamento anterior para preservar as partições por paciente. O script não reutiliza automaticamente o manifesto antigo: ele refaz a divisão pela base e seed informadas.
+
+O caminho do checkpoint e a época de origem são registrados em `config.json`. Antes de atualizar os pesos, o modelo carregado é avaliado na validação; as métricas ficam em `initial_validation.json`, e esses pesos são salvos como `best.pt` da época 0. Assim, se nenhuma nova época melhorar o Dice de validação, o melhor modelo desta execução continua sendo o inicial. O checkpoint original permanece intacto. Isso inicializa um novo treinamento com pesos aprendidos; não retoma o estado anterior do otimizador.
 
 Arquivos gerados:
 
@@ -68,7 +83,7 @@ python -m unet.predict datasets/brainTumorDataPublic_1-766/2.mat \
   --output-dir unet/predictions
 ```
 
-O leitor de inferência usa somente `cjdata.image`, sem depender da máscara ou do PID. Salva imagem preparada, máscara binária e sobreposição em PNG, além das probabilidades em `.npy`. Todas as saídas são na resolução preparada de **256×256**, não na resolução original. O tempo informado é de uma execução de forward e transferência do resultado, sem aquecimento; não é um benchmark de latência.
+A previsão usa somente `cjdata.image`, sem depender da máscara ou do PID. Quando `cjdata.tumorMask` está disponível, ela é carregada e preparada com a mesma transformação espacial apenas para comparação visual. Salva imagem preparada, máscara binária e sobreposição em PNG, além das probabilidades em `.npy`. Salva também `<id>_comparison.png`, com três painéis identificados: imagem, máscara original sobreposta em verde e previsão sobreposta em vermelho. Sem máscara original, a comparação é omitida e as demais saídas continuam disponíveis. Cada painel usa a resolução preparada de **256×256**, não a resolução original; a comparação inclui uma faixa com os títulos. O tempo informado é de uma execução de forward e transferência do resultado, sem aquecimento; não é um benchmark de latência.
 
 ## Verificação
 

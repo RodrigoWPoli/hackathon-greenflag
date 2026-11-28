@@ -23,6 +23,29 @@ def select_device(name: str):
     return torch.device(name)
 
 
+def load_initial_weights(model, path):
+    """Load model weights only; optimizer and epoch counter start afresh."""
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    if not isinstance(checkpoint, dict) or "model_state_dict" not in checkpoint:
+        raise ValueError(
+            "Expected a U-Net training checkpoint containing model_state_dict"
+        )
+    model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+    return checkpoint.get("epoch")
+
+
+def save_checkpoint(path, model, epoch, val_dice, settings):
+    torch.save(
+        {
+            "model_state_dict": model.state_dict(),
+            "epoch": epoch,
+            "val_dice": val_dice,
+            "config": settings,
+        },
+        path,
+    )
+
+
 def run_epoch(model, loader, device, optimizer=None, augment_generator=None):
     """augment_generator: a torch.Generator enables flip/rotate augmentation (training only)."""
     training = optimizer is not None
@@ -63,6 +86,11 @@ def parser():
     )
     p.add_argument("--data-root", type=Path, default=config.DATA_ROOT)
     p.add_argument("--output-dir", type=Path, default=config.OUTPUT_DIR)
+    p.add_argument(
+        "--init-checkpoint",
+        type=Path,
+        help="Initialize weights from a saved best.pt; start a new optimizer and epoch count",
+    )
     p.add_argument("--epochs", type=int, default=config.EPOCHS)
     p.add_argument("--batch-size", type=int, default=config.BATCH_SIZE)
     p.add_argument("--lr", type=float, default=config.LEARNING_RATE)
@@ -113,8 +141,18 @@ def main():
         p.error(
             "Invalid epochs, batch size, threads, workers, learning rate or patience"
         )
+    args.output_dir = args.output_dir.expanduser().resolve()
     if args.output_dir.exists() and any(args.output_dir.iterdir()):
         p.error("Output directory is not empty; choose a new --output-dir")
+    torch.manual_seed(args.seed)
+    model = UNet()
+    initial_epoch = None
+    if args.init_checkpoint is not None:
+        args.init_checkpoint = args.init_checkpoint.expanduser().resolve()
+        try:
+            initial_epoch = load_initial_weights(model, args.init_checkpoint)
+        except (OSError, RuntimeError, ValueError, KeyError) as exc:
+            p.error(f"Cannot initialize from {args.init_checkpoint}: {exc}")
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -127,6 +165,7 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=True)
     settings = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
     settings.update(
+        initialized_from_epoch=initial_epoch,
         image_size=config.IMAGE_SIZE,
         channels=[16, 32, 64, 128, 256],
         augmentation="flip+rotate10" if args.augment else False,
@@ -173,7 +212,7 @@ def main():
     augment_generator = (
         torch.Generator().manual_seed(args.seed + 1) if args.augment else None
     )
-    model = UNet().to(device)
+    model = model.to(device)
     print(
         f"Device: {device}; trainable parameters: {sum(p.numel() for p in model.parameters()):,}",
         flush=True,
@@ -185,6 +224,19 @@ def main():
         else None
     )
     best_dice, stale, history = -1.0, 0, []
+    if args.init_checkpoint is not None:
+        print(
+            f"Loaded weights from {args.init_checkpoint} (source epoch: {initial_epoch}); "
+            "starting a new optimizer and epoch count",
+            flush=True,
+        )
+        initial_validation = run_epoch(model, loaders["val"], device)
+        best_dice = initial_validation["dice"]
+        (args.output_dir / "initial_validation.json").write_text(
+            json.dumps(initial_validation, indent=2) + "\n"
+        )
+        save_checkpoint(args.output_dir / "best.pt", model, 0, best_dice, settings)
+        print("Initial validation:", initial_validation, flush=True)
     for epoch in range(1, args.epochs + 1):
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
@@ -215,14 +267,8 @@ def main():
         print(json.dumps(row), flush=True)
         if validation["dice"] > best_dice:
             best_dice, stale = validation["dice"], 0
-            torch.save(
-                {
-                    "model_state_dict": model.state_dict(),
-                    "epoch": epoch,
-                    "val_dice": best_dice,
-                    "config": settings,
-                },
-                args.output_dir / "best.pt",
+            save_checkpoint(
+                args.output_dir / "best.pt", model, epoch, best_dice, settings
             )
         else:
             stale += 1
