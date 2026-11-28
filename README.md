@@ -39,6 +39,27 @@ Preview one slice:
 uv run python scripts/view_mat.py datasets/brainTumorDataPublic_1-766/2.mat
 ```
 
+Export all slices (`data/` is gitignored):
+
+- **Training:** `data/images/*.bin` (int16 row-major bytes), `data/masks/*.bin` (uint8 0/1). Shape is almost always 512×512; **15 slices are 256×256** (`image_shape` in the CSV).
+- **Visualization:** `data/visualisation/images/` (uint8 PNG), `data/visualisation/masks/` (0/255 PNG)
+- **Metadata:** `data/slices.csv` (paths, dtypes, shape, labels, PID, border, cv fold)
+
+Load one training slice:
+
+```python
+import numpy as np
+
+img = np.fromfile("data/images/00002.bin", dtype="<i2").reshape(512, 512)
+mask = np.fromfile("data/masks/00002.bin", dtype="u1").reshape(512, 512)
+```
+
+```bash
+
+uv run python scripts/export_slices.py
+uv run python scripts/export_slices.py --limit 10   # smoke test
+```
+
 ## Repository structure
 
 - `scripts/` — utilities (e.g. `view_mat.py` for inspecting `.mat` slices)

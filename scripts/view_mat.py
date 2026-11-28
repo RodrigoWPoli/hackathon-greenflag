@@ -6,46 +6,14 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import h5py
 import matplotlib.pyplot as plt
 import numpy as np
 
-LABEL_NAMES = {
-    1: "meningioma",
-    2: "glioma",
-    3: "pituitary tumor",
-}
-
-
-def load_cjdata(mat_path: Path) -> dict[str, np.ndarray | int | str]:
-    with h5py.File(mat_path, "r") as f:
-        if "cjdata" not in f:
-            raise ValueError(f"{mat_path}: missing 'cjdata' group (not a Cheng et al. slice?)")
-
-        g = f["cjdata"]
-        # MATLAB v7.3 (HDF5): h5py reads 2-D fields transposed vs MATLAB; tumorBorder is (x, y) in image space.
-        image = np.asarray(g["image"][()], dtype=np.float64).T
-        mask = np.asarray(g["tumorMask"][()], dtype=np.uint8).T
-        label = int(np.asarray(g["label"][()]).squeeze())
-        pid_raw = np.asarray(g["PID"][()]).astype(np.uint16).reshape(-1)
-        pid = "".join(chr(int(c)) for c in pid_raw)
-        border = np.asarray(g["tumorBorder"][()]).reshape(-1)
-
-    return {
-        "image": image,
-        "tumorMask": mask,
-        "label": label,
-        "PID": pid,
-        "tumorBorder": border,
-    }
+from cjdata import LABEL_NAMES, image_to_uint8, load_cjdata
 
 
 def normalize_for_display(image: np.ndarray) -> np.ndarray:
-    lo, hi = float(image.min()), float(image.max())
-    if hi <= lo:
-        return np.zeros_like(image, dtype=np.uint8)
-    scaled = (image - lo) / (hi - lo) * 255.0
-    return scaled.astype(np.uint8)
+    return image_to_uint8(image)
 
 
 def border_xy(border: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
