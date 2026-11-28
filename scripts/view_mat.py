@@ -8,7 +8,6 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-
 from cjdata import LABEL_NAMES, image_to_uint8, load_cjdata
 
 
@@ -52,7 +51,15 @@ def draw_border_overlay(
         if closed and xs.size > 1:
             xs = np.append(xs, xs[0])
             ys = np.append(ys, ys[0])
-        ax.plot(xs, ys, color="cyan", linewidth=1.5, marker="o", markersize=3, label="tumorBorder")
+        ax.plot(
+            xs,
+            ys,
+            color="cyan",
+            linewidth=1.5,
+            marker="o",
+            markersize=3,
+            label="tumorBorder",
+        )
         ax.legend(loc="lower right", fontsize=8)
     ax.axis("off")
 
