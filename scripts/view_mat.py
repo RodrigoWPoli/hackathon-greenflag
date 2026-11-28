@@ -23,8 +23,9 @@ def load_cjdata(mat_path: Path) -> dict[str, np.ndarray | int | str]:
             raise ValueError(f"{mat_path}: missing 'cjdata' group (not a Cheng et al. slice?)")
 
         g = f["cjdata"]
-        image = np.asarray(g["image"][()], dtype=np.float64)
-        mask = np.asarray(g["tumorMask"][()], dtype=np.uint8)
+        # MATLAB v7.3 (HDF5): h5py reads 2-D fields transposed vs MATLAB; tumorBorder is (x, y) in image space.
+        image = np.asarray(g["image"][()], dtype=np.float64).T
+        mask = np.asarray(g["tumorMask"][()], dtype=np.uint8).T
         label = int(np.asarray(g["label"][()]).squeeze())
         pid_raw = np.asarray(g["PID"][()]).astype(np.uint16).reshape(-1)
         pid = "".join(chr(int(c)) for c in pid_raw)
@@ -47,36 +48,100 @@ def normalize_for_display(image: np.ndarray) -> np.ndarray:
     return scaled.astype(np.uint8)
 
 
+def border_xy(border: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    flat = np.asarray(border).reshape(-1)
+    if flat.size < 2 or flat.size % 2 != 0:
+        return None
+    xs = flat[0::2].astype(np.float64)
+    ys = flat[1::2].astype(np.float64)
+    return xs, ys
+
+
+def draw_mri(ax: plt.Axes, display: np.ndarray, title: str) -> None:
+    ax.imshow(display, cmap="gray", interpolation="nearest")
+    ax.set_title(title)
+    ax.axis("off")
+
+
+def draw_mask_overlay(ax: plt.Axes, display: np.ndarray, mask: np.ndarray) -> None:
+    ax.imshow(display, cmap="gray", interpolation="nearest")
+    tinted = np.zeros((*mask.shape, 4), dtype=np.float32)
+    tinted[..., 0] = 1.0
+    tinted[..., 1] = 0.2
+    tinted[..., 3] = (mask > 0).astype(np.float32) * 0.45
+    ax.imshow(tinted, interpolation="nearest")
+    ax.contour(mask > 0, levels=[0.5], colors="lime", linewidths=0.8)
+    ax.axis("off")
+
+
+def draw_border_overlay(
+    ax: plt.Axes, display: np.ndarray, border: np.ndarray, *, closed: bool = True
+) -> None:
+    ax.imshow(display, cmap="gray", interpolation="nearest")
+    xy = border_xy(border)
+    if xy is not None:
+        xs, ys = xy
+        if closed and xs.size > 1:
+            xs = np.append(xs, xs[0])
+            ys = np.append(ys, ys[0])
+        ax.plot(xs, ys, color="cyan", linewidth=1.5, marker="o", markersize=3, label="tumorBorder")
+        ax.legend(loc="lower right", fontsize=8)
+    ax.axis("off")
+
+
 def plot_slice(
     data: dict[str, np.ndarray | int | str],
     *,
     mat_path: Path,
-    show_mask: bool,
+    layout: str,
+    mri_only: bool,
     save_path: Path | None,
 ) -> None:
     display = normalize_for_display(data["image"])  # type: ignore[arg-type]
+    mask = np.asarray(data["tumorMask"])  # type: ignore[arg-type]
+    border = np.asarray(data["tumorBorder"])
     label = int(data["label"])
     pid = str(data["PID"])
     label_name = LABEL_NAMES.get(label, f"unknown ({label})")
+    suptitle = f"{mat_path.name}  |  PID {pid}  |  {label_name} (label {label})"
 
-    fig, ax = plt.subplots(1, 1, figsize=(7, 7))
-    ax.imshow(display, cmap="gray", interpolation="nearest")
-    ax.set_title(f"{mat_path.name}  |  PID {pid}  |  {label_name} (label {label})")
-    ax.axis("off")
-
-    if show_mask:
-        mask = data["tumorMask"]  # type: ignore[assignment]
-        overlay = np.zeros((*mask.shape, 4), dtype=np.float32)
-        overlay[..., 0] = 1.0
-        overlay[..., 3] = (mask > 0).astype(np.float32) * 0.35
-        ax.imshow(overlay, interpolation="nearest")
-
-        border = data["tumorBorder"]  # type: ignore[assignment]
-        if border.size >= 2 and border.size % 2 == 0:
-            xs = border[0::2]
-            ys = border[1::2]
-            ax.plot(xs, ys, "c.", markersize=3, label="tumor border")
+    if mri_only:
+        fig, ax = plt.subplots(1, 1, figsize=(7, 7))
+        draw_mri(ax, display, suptitle)
+    elif layout == "panels":
+        fig, axes = plt.subplots(1, 3, figsize=(14, 5))
+        draw_mri(axes[0], display, "MRI")
+        draw_mask_overlay(axes[1], display, mask)
+        axes[1].set_title("tumorMask")
+        draw_border_overlay(axes[2], display, border)
+        axes[2].set_title("tumorBorder")
+        fig.suptitle(suptitle, fontsize=11, y=1.02)
+    else:
+        fig, ax = plt.subplots(1, 1, figsize=(7, 7))
+        ax.imshow(display, cmap="gray", interpolation="nearest")
+        tinted = np.zeros((*mask.shape, 4), dtype=np.float32)
+        tinted[..., 0] = 1.0
+        tinted[..., 1] = 0.2
+        tinted[..., 3] = (mask > 0).astype(np.float32) * 0.45
+        ax.imshow(tinted, interpolation="nearest")
+        ax.contour(mask > 0, levels=[0.5], colors="lime", linewidths=0.8)
+        xy = border_xy(border)
+        if xy is not None:
+            xs, ys = xy
+            xs = np.append(xs, xs[0])
+            ys = np.append(ys, ys[0])
+            ax.plot(
+                xs,
+                ys,
+                color="cyan",
+                linewidth=1.5,
+                marker="o",
+                markersize=3,
+                label="tumorBorder",
+            )
             ax.legend(loc="lower right", fontsize=8)
+        ax.set_title(suptitle)
+        ax.axis("off")
 
     fig.tight_layout()
     if save_path is not None:
@@ -95,9 +160,15 @@ def main() -> None:
         help="Path to a .mat slice (e.g. datasets/brainTumorDataPublic_1-766/2.mat)",
     )
     parser.add_argument(
-        "--mask",
+        "--mri-only",
         action="store_true",
-        help="Overlay tumor mask (and border points if present)",
+        help="Show only the MRI, without tumorMask or tumorBorder",
+    )
+    parser.add_argument(
+        "--layout",
+        choices=("combined", "panels"),
+        default="combined",
+        help="combined: mask + border on one image; panels: MRI | mask | border",
     )
     parser.add_argument(
         "--save",
@@ -113,7 +184,13 @@ def main() -> None:
         raise SystemExit(f"File not found: {mat_path}")
 
     data = load_cjdata(mat_path)
-    plot_slice(data, mat_path=mat_path, show_mask=args.mask, save_path=args.save)
+    plot_slice(
+        data,
+        mat_path=mat_path,
+        layout=args.layout,
+        mri_only=args.mri_only,
+        save_path=args.save,
+    )
 
 
 if __name__ == "__main__":

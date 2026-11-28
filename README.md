@@ -24,6 +24,22 @@ Each record also includes the patient ID, tumor border coordinates and a binary 
 - **Data preparation:** the `.mat` files have to be converted and the data cleaned before training.
 - **Frugality:** prefer lightweight models and track compute cost.
 
+## Setup (uv)
+
+Python **3.12+**, dependencies in `pyproject.toml` / `uv.lock`. Install [uv](https://docs.astral.sh/uv/), then:
+
+```bash
+uv sync                 # create .venv and install dependencies
+uv sync --group dev     # include ruff + pytest
+```
+
+Preview one slice:
+
+```bash
+uv run python scripts/view_mat.py datasets/brainTumorDataPublic_1-766/2.mat
+```
+
 ## Repository structure
 
-_To be completed as the project evolves._
+- `scripts/` — utilities (e.g. `view_mat.py` for inspecting `.mat` slices)
+- `datasets/` — downloaded figshare data (gitignored)
